@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Fri, 18 Dec 2026 21:44:07 +0500
+Subject: [PATCH] ExoLeaf: preserve nullable mushroom cap faces during API
+ initialization
+
+
+diff --git a/src/main/java/org/bukkit/material/types/MushroomBlockTexture.java b/src/main/java/org/bukkit/material/types/MushroomBlockTexture.java
+index a9e61fc7a2b33f7f81f7d943a7a75db495f3b69b..4a669247036c7bbd85aae3980e9a1193c2e2a53c 100644
+--- a/src/main/java/org/bukkit/material/types/MushroomBlockTexture.java
++++ b/src/main/java/org/bukkit/material/types/MushroomBlockTexture.java
+@@ -67,7 +67,7 @@ public enum MushroomBlockTexture {
+     ALL_STEM(15, null);
+     // Leaf start - Replace data maps with optimized collection
+     private static final it.unimi.dsi.fastutil.bytes.Byte2ReferenceMap<MushroomBlockTexture> BY_DATA = new it.unimi.dsi.fastutil.bytes.Byte2ReferenceOpenHashMap<>();
+-    private static final Map<BlockFace, MushroomBlockTexture> BY_BLOCKFACE = new java.util.EnumMap<>(BlockFace.class);
++    private static final Map<BlockFace, MushroomBlockTexture> BY_BLOCKFACE = new java.util.HashMap<>(); // ExoLeaf - stem textures have a null cap face
+     // Leaf end - Replace data maps with optimized collection
+ 
+     private final Byte data;
