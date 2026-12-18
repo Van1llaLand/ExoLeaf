@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Fri, 18 Dec 2026 21:40:04 +0500
+Subject: [PATCH] ExoLeaf: prune farther mob targets and pace failed village
+ searches
+
+
+diff --git a/net/minecraft/server/level/ServerEntityGetter.java b/net/minecraft/server/level/ServerEntityGetter.java
+index cc6f4e2845ef1e95c765d65f17c8aa1b06652927..0e56b1aeca9c4a5620d81c4e10135e7597511f0c 100644
+--- a/net/minecraft/server/level/ServerEntityGetter.java
++++ b/net/minecraft/server/level/ServerEntityGetter.java
+@@ -92,6 +92,18 @@ public interface ServerEntityGetter extends EntityGetter {
+         double best = -1.0;
+         T result = null;
+ 
++        // A custom selector can have side effects. Keep its original evaluation order.
++        if (source instanceof net.minecraft.world.entity.Mob && !targetConditions.exo$hasSelector()) {
++            for (T entity : entities) {
++                final double dist = entity.distanceToSqr(x, y, z);
++                if ((best == -1.0 || dist < best) && targetConditions.test(this.getLevel(), source, entity)) {
++                    best = dist;
++                    result = entity;
++                }
++            }
++            return result;
++        }
++
+         for (T entity : entities) {
+             if (targetConditions.test(this.getLevel(), source, entity)) {
+                 double dist = entity.distanceToSqr(x, y, z);
+diff --git a/net/minecraft/world/entity/ai/goal/MoveThroughVillageGoal.java b/net/minecraft/world/entity/ai/goal/MoveThroughVillageGoal.java
+index 990a48550fc285dfcbaa536c87be781e3c68195f..dcdd041e2f8cb3cb13aa37d698a8fa4c13634a96 100644
+--- a/net/minecraft/world/entity/ai/goal/MoveThroughVillageGoal.java
++++ b/net/minecraft/world/entity/ai/goal/MoveThroughVillageGoal.java
+@@ -30,6 +30,8 @@ public class MoveThroughVillageGoal extends Goal {
+     private final List<BlockPos> visited = Lists.newArrayList();
+     private final int distanceToPoi;
+     private final BooleanSupplier canDealWithDoors;
++    private @Nullable BlockPos lastFailedSearch;
++    private int failedSearchTick;
+ 
+     public MoveThroughVillageGoal(
+         final PathfinderMob mob, final double speedModifier, final boolean onlyAtNight, final int distanceToPoi, final BooleanSupplier canDealWithDoors
+@@ -58,6 +60,11 @@ public class MoveThroughVillageGoal extends Goal {
+ 
+         ServerLevel level = (ServerLevel)this.mob.level();
+         BlockPos pos = this.mob.blockPosition();
++        // Retry immediately after moving. Only back off a failed random land search, never an active path.
++        if (this.lastFailedSearch != null && this.mob.tickCount - this.failedSearchTick < 8 && pos.equals(this.lastFailedSearch)) {
++            return false;
++        }
++        this.lastFailedSearch = null;
+         if (!level.isCloseToVillage(pos, 6)) {
+             return false;
+         }
+@@ -77,6 +84,8 @@ public class MoveThroughVillageGoal extends Goal {
+             }
+         );
+         if (landPos == null) {
++            this.lastFailedSearch = pos.immutable();
++            this.failedSearchTick = this.mob.tickCount;
+             return false;
+         }
+ 
+diff --git a/net/minecraft/world/entity/ai/targeting/TargetingConditions.java b/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
+index 9ba1e6220c73b41b99834e3c0381a88d53c1d92f..213437d6c040296fa2a401a7d4725c5f19e2f301 100644
+--- a/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
++++ b/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
+@@ -56,6 +56,10 @@ public class TargetingConditions {
+         return this;
+     }
+ 
++    public boolean exo$hasSelector() {
++        return this.selector != null;
++    }
++
+     public boolean test(final ServerLevel level, final @Nullable LivingEntity targeter, final LivingEntity target) {
+         if (targeter == target) {
+             return false;
