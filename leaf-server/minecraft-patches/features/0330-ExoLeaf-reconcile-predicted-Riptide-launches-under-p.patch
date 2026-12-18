@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Sat, 19 Dec 2026 01:16:24 +0500
+Subject: [PATCH] ExoLeaf: reconcile predicted Riptide launches under personal
+ rain
+
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index f0b18a5bef769044a5e94496368637a318941f05..bff2a7fd47252351f6440ad435aa2f90aa5654d4 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2052,6 +2052,7 @@ public class ServerGamePacketListenerImpl
+         }
+ 
+         this.justTeleported = true;
++        this.exo$deniedRiptideHand = null;
+         // CraftBukkit end
+         this.awaitingTeleportTime = this.tickCount;
+         if (++this.awaitingTeleport == Integer.MAX_VALUE) {
+@@ -2070,6 +2071,36 @@ public class ServerGamePacketListenerImpl
+         this.send(ClientboundPlayerPositionPacket.of(this.awaitingTeleport, destination, relatives));
+     }
+ 
++    // ExoLeaf - a release can already be in flight when the client receives the use denial.
++    private @Nullable InteractionHand exo$deniedRiptideHand;
++    private int exo$deniedRiptideTick;
++
++    public void exo$rememberDeniedRiptide(final InteractionHand hand) {
++        this.exo$deniedRiptideHand = hand;
++        this.exo$deniedRiptideTick = this.tickCount;
++    }
++
++    private void exo$releaseUsingItem() {
++        final InteractionHand denied = this.exo$deniedRiptideHand;
++        this.exo$deniedRiptideHand = null;
++        final ServerPlayer user = this.player;
++        final boolean lateRelease = denied != null && this.tickCount - this.exo$deniedRiptideTick <= 40 && !user.isUsingItem();
++        final ItemStack stack = lateRelease ? user.getItemInHand(denied) : user.getUseItem();
++        // Also cover a charge started in water and released on dry land under personal rain.
++        final boolean predicted = (lateRelease || user.weatherType == org.bukkit.WeatherType.DOWNFALL)
++            && stack.is(Items.TRIDENT)
++            && net.minecraft.world.item.enchantment.EnchantmentHelper.has(stack, net.minecraft.world.item.enchantment.EnchantmentEffectComponents.TRIDENT_SPIN_ATTACK_STRENGTH)
++            && !user.isInWaterOrRain();
++
++        user.releaseUsingItem();
++        if (predicted && user == this.player && !user.isRemoved() && user.isAlive() && !user.isPassenger()
++            && !user.isAutoSpinAttack() && this.awaitingPositionFromClient == null) {
++            user.resyncUsingItem(user);
++            // Ignore already queued predicted movement until the client acknowledges the server position.
++            this.internalTeleport(PositionMoveRotation.of(user), Collections.emptySet());
++        }
++    }
++
+     @Override
+     public void handlePlayerAction(final ServerboundPlayerActionPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+@@ -2152,7 +2183,7 @@ public class ServerGamePacketListenerImpl
+ 
+                     return;
+                 case RELEASE_USE_ITEM:
+-                    this.player.releaseUsingItem();
++                    this.exo$releaseUsingItem();
+                     if (io.papermc.paper.configuration.GlobalConfiguration.get().unsupportedSettings.updateEquipmentOnPlayerActions) this.player.detectEquipmentUpdates(); // Paper - Force update attributes.
+                     return;
+                 case START_DESTROY_BLOCK:
+diff --git a/net/minecraft/world/item/TridentItem.java b/net/minecraft/world/item/TridentItem.java
+index 12a14fa6073206dd3a28ad7cfd704d13c1c6798f..c310d6231b10155d9d6155776faa0ca18d01ecf7 100644
+--- a/net/minecraft/world/item/TridentItem.java
++++ b/net/minecraft/world/item/TridentItem.java
+@@ -5,6 +5,7 @@ import net.minecraft.core.Direction;
+ import net.minecraft.core.Holder;
+ import net.minecraft.core.Position;
+ import net.minecraft.server.level.ServerLevel;
++import net.minecraft.server.level.ServerPlayer;
+ import net.minecraft.sounds.SoundEvent;
+ import net.minecraft.sounds.SoundEvents;
+ import net.minecraft.sounds.SoundSource;
+@@ -165,6 +166,13 @@ public class TridentItem extends Item implements ProjectileItem {
+         }
+ 
+         if (EnchantmentHelper.getTridentSpinAttackStrength(itemInHand, player) > 0.0F && !player.isInWaterOrRain()) {
++            // ExoLeaf - personal rain can make the client start charging despite the server denial.
++            if (player instanceof ServerPlayer serverPlayer && serverPlayer.connection != null) {
++                serverPlayer.resyncUsingItem(serverPlayer);
++                if (serverPlayer.weatherType == org.bukkit.WeatherType.DOWNFALL) {
++                    serverPlayer.connection.exo$rememberDeniedRiptide(hand);
++                }
++            }
+             return InteractionResult.FAIL;
+         }
+ 
