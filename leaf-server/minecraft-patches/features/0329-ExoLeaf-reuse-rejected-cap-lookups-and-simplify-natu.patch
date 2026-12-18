@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Fri, 18 Dec 2026 21:40:21 +0500
+Subject: [PATCH] ExoLeaf: reuse rejected cap lookups and simplify natural
+ spawn distance checks
+
+
+diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
+index 705f0bab4f2f2363b7197b2be4d09a85d71d1ddb..0b3732cf729bd1a6d7cc21284f6ea623b4f3bd57 100644
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -6,7 +6,6 @@ import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+ import java.util.ArrayList;
+ import java.util.List;
+-import java.util.Objects;
+ import java.util.Optional;
+ import java.util.function.Consumer;
+ import java.util.stream.Stream;
+@@ -49,7 +48,6 @@ import net.minecraft.world.level.levelgen.structure.Structure;
+ import net.minecraft.world.level.levelgen.structure.structures.NetherFortressStructure;
+ import net.minecraft.world.level.material.FluidState;
+ import net.minecraft.world.level.storage.LevelData;
+-import net.minecraft.world.phys.Vec3;
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
+ 
+@@ -213,6 +211,8 @@ public final class NaturalSpawner {
+         profiler.push("spawner");
+ 
+         ChunkGenerator generator = level.getChunkSource().getGenerator(); // Leaf - optimize mob spawning
++        // A cap rejection cannot change player membership. A spawn attempt can run plugin callbacks.
++        ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.server.level.ServerPlayer> inRange = null;
+         for (MobCategory mobCategory : spawningCategories) {
+             // Paper start - Optional per player mob spawns
+             final boolean canSpawn;
+@@ -250,8 +250,9 @@ public final class NaturalSpawner {
+                 if (!spawningThrottle.failedAttemptsThreshold.enabled() || spawnThisTick) { // Paper PR - throttle failed spawn attempts
+                 // Apply per-player limit
+                 int minDiff = Integer.MAX_VALUE;
+-                final ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.server.level.ServerPlayer> inRange =
+-                    level.moonrise$getNearbyPlayers().getPlayers(chunk.getPos(), ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.TICK_VIEW_DISTANCE);
++                if (inRange == null) {
++                    inRange = level.moonrise$getNearbyPlayers().getPlayers(chunk.getPos(), ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.TICK_VIEW_DISTANCE);
++                }
+                 if (inRange != null) {
+                     final net.minecraft.server.level.ServerPlayer[] backingSet = inRange.getRawDataUnchecked();
+                     for (int k = 0, len = inRange.size(); k < len; k++) {
+@@ -270,6 +271,7 @@ public final class NaturalSpawner {
+             }
+             if (canSpawn) {
+                 // Paper PR start - throttle failed spawn attempts
++                inRange = null;
+                 int spawnCount = spawnCategoryForChunk(mobCategory, level, chunk, state.spawnPredicate, state.afterSpawnCallback, // ExoLeaf - reuse spawn state callbacks
+                     maxSpawns, level.paperConfig().entities.spawning.perPlayerMobSpawns ? level.getChunkSource().chunkMap.getNaturalSpawnMobTracker() : null, generator); // Leaf - optimize mob spawning // ExoLeaf - reuse the per-player mob cap callback
+                 if (spawnCount == 0) {
+@@ -442,7 +444,7 @@ public final class NaturalSpawner {
+                     double nearestPlayerDistanceSqr = level.natureSpawnChunkMap.nearest(level, xx, yStart, zz); // Leaf - optimize mob spawning
+                     if (nearestPlayerDistanceSqr != Double.POSITIVE_INFINITY) { // Leaf - optimize mob spawning
+                         //double nearestPlayerDistanceSqr = nearestPlayer.distanceToSqr(xx, yStart, zz);
+-                        if ((ChunkPos.pack(pos) == chunk.coordinateKey || level.isLoadedAndInBounds(pos)) && isRightDistanceToPlayerAndSpawnPoint(level, chunk, pos, nearestPlayerDistanceSqr)) { // Paper - don't load chunks for mob spawn // Leaf - optimize mob spawning
++                        if (isRightDistanceToPlayerAndSpawnPoint(level, chunk, pos, nearestPlayerDistanceSqr)) {
+                             final boolean spawnDataSelectedHere = currentSpawnData == null; // Leaf - optimize mob spawning
+                             if (spawnDataSelectedHere) { // Leaf - optimize mob spawning
+                                 Optional<MobSpawnSettings.SpawnerData> nextSpawnData = getRandomSpawnMobAtWithChunk( // Leaf - optimize mob spawning
+@@ -517,14 +519,18 @@ public final class NaturalSpawner {
+             return false;
+         }
+ 
++        final boolean sameChunk = ChunkPos.pack(pos) == chunk.coordinateKey;
++        if (!sameChunk && !level.isLoadedAndInBounds(pos)) {
++            return false;
++        }
++
+         LevelData.RespawnData respawnData = level.getRespawnData();
+         if (respawnData.dimension() == level.dimension()
+-            && respawnData.pos().closerToCenterThan(new Vec3(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5), 24.0)) {
++            && respawnData.pos().distToCenterSqr(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5) < 576.0) {
+             return false;
+         }
+ 
+-        ChunkPos chunkPos = ChunkPos.containing(pos);
+-        return Objects.equals(chunkPos, chunk.getPos()) || level.canSpawnEntitiesInChunk(chunkPos);
++        return sameChunk || level.canSpawnEntitiesInChunk(ChunkPos.containing(pos));
+     }
+ 
+     // Paper start - PreCreatureSpawnEvent

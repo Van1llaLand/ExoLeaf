@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Fri, 18 Dec 2026 21:49:48 +0500
+Subject: [PATCH] ExoLeaf: handle early legacy initialization and route
+ AntiXray block materials
+
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java b/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
+index 623d4784852ba680bbc12850228774875bedeb18..e42e73cf0b460a50d2b22210430bab40e1896ea8 100644
+--- a/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
++++ b/src/main/java/org/bukkit/craftbukkit/legacy/CraftLegacy.java
+@@ -261,7 +261,9 @@ public final class CraftLegacy {
+     }
+ 
+     static {
+-        if (org.galemc.gale.configuration.GaleGlobalConfiguration.get().logToConsole.legacyMaterialInitialization) LOGGER.warn("Initializing Legacy Material Support. Unless you have legacy plugins and/or data this is a bug!"); // Paper - Improve logging and errors; doesn't need to be an error // Gale - Purpur - do not log legacy Material initialization
++        // Preserve the Paper warning when legacy conversion runs before Gale configuration is installed.
++        final var galeConfig = org.galemc.gale.configuration.GaleGlobalConfiguration.get();
++        if (galeConfig == null || galeConfig.logToConsole.legacyMaterialInitialization) LOGGER.warn("Initializing Legacy Material Support. Unless you have legacy plugins and/or data this is a bug!"); // Paper - Improve logging and errors; doesn't need to be an error // Gale - Purpur - do not log legacy Material initialization
+         if (MinecraftServer.getServer() != null && MinecraftServer.getServer().isDebugging()) {
+             new Exception().printStackTrace();
+         }
+diff --git a/src/main/java/org/bukkit/craftbukkit/legacy/MaterialRerouting.java b/src/main/java/org/bukkit/craftbukkit/legacy/MaterialRerouting.java
+index 5aef45292bf6def0ed50a763a60541c9ae455b2d..107180d004b010760f0c3ed6ea9d41a99fff2984 100644
+--- a/src/main/java/org/bukkit/craftbukkit/legacy/MaterialRerouting.java
++++ b/src/main/java/org/bukkit/craftbukkit/legacy/MaterialRerouting.java
+@@ -126,6 +126,10 @@ public class MaterialRerouting {
+         return MaterialRerouting.transformFromBlockType(block.getType(), version);
+     }
+ 
++    public static void callBlockChange(dev.imanity.antixray.sdk.AntiXrayAdapter adapter, World world, int x, int y, int z, Material material) {
++        adapter.callBlockChange(world, x, y, z, MaterialRerouting.transformToBlockType(material));
++    }
++
+     public static void setType(Block block, Material type) {
+         block.setType(MaterialRerouting.transformToBlockType(type));
+     }
