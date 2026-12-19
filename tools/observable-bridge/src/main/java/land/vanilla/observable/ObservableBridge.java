@@ -22,11 +22,21 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
     private Session session;
     private BukkitTask finishTask;
     private boolean exporting;
+    private int maxResultEntries;
+    private int maxTrackedEntries;
 
     private record Session(UUID owner, Measurements measurements, TickProfilers.Registration registration, int startTick) {}
 
     @Override
     public void onEnable() {
+        this.saveDefaultConfig();
+        this.maxResultEntries = this.getConfig().getInt("profiler.max-result-entries");
+        this.maxTrackedEntries = this.getConfig().getInt("profiler.max-tracked-entries");
+        if (this.maxResultEntries < 0 || this.maxTrackedEntries < 0) {
+            this.getLogger().severe("Profiler entry limits cannot be negative.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
         try {
             this.profilers = TickProfilers.find().orElse(null);
         } catch (LinkageError absent) {
@@ -59,7 +69,7 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
             }
             return;
         }
-        if (!player.isOnline() || !player.getListeningPluginChannels().contains(ObservableWire.OUT)) return;
+        if (!player.isOnline()) return;
 
         UUID owner = player.getUniqueId();
         long now = System.nanoTime();
@@ -78,7 +88,7 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
                 return;
             }
 
-            Measurements measurements = new Measurements();
+            Measurements measurements = new Measurements(this.maxResultEntries, this.maxTrackedEntries);
             try {
                 this.session = new Session(owner, measurements, this.profilers.register(this, measurements), Bukkit.getCurrentTick());
             } catch (IllegalStateException busy) {
@@ -118,7 +128,14 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
         // The next scheduler cycle puts a server-tick boundary between close and exporting.
         Bukkit.getScheduler().runTask(this, () -> Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             try {
-                List<byte[]> reply = ObservableWire.result(completed.measurements().snapshot(), ticks);
+                Measurements.Snapshot snapshot = completed.measurements().snapshot();
+                if (snapshot.trackingTruncated()) {
+                    this.getLogger().warning("Profiler reached max-tracked-entries; some entries were not tracked.");
+                }
+                if (snapshot.resultTruncated()) {
+                    this.getLogger().info("Profiler report limited to max-result-entries; retaining highest cumulative tick times.");
+                }
+                List<byte[]> reply = ObservableWire.result(snapshot.rows(), ticks);
                 Bukkit.getScheduler().runTask(this, () -> {
                     this.exporting = false;
                     Player recipient = Bukkit.getPlayer(completed.owner());
@@ -140,8 +157,7 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
     }
 
     private boolean allowed(Player player) {
-        return player != null && player.isOnline() && player.hasPermission(PERMISSION)
-            && player.getListeningPluginChannels().contains(ObservableWire.OUT);
+        return player != null && player.isOnline() && player.hasPermission(PERMISSION);
     }
 
     private void send(Player player, List<byte[]> packets) {
