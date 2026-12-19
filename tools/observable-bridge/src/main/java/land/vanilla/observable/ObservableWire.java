@@ -27,7 +27,8 @@ final class ObservableWire {
         int nameLength = envelope.length(100);
         String name = new String(envelope.bytes(nameLength), StandardCharsets.UTF_8);
         if (!name.equals(C2S + "RequestAvailability") && !name.equals(C2S + "InitTPSProfile")) {
-            throw new IOException("Unknown Observable request");
+            String safeName = name.replaceAll("[^A-Za-z0-9_.$]", "?");
+            throw new IOException("Unknown Observable request type: " + safeName);
         }
         byte[] compressed = envelope.bytes(envelope.length(512));
         if (envelope.remaining() != 0) throw new IOException("Trailing request bytes");
