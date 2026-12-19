@@ -24,6 +24,7 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
     private boolean exporting;
     private int maxResultEntries;
     private int maxTrackedEntries;
+    private boolean diagnosticsEnabled;
 
     private record Session(UUID owner, Measurements measurements, TickProfilers.Registration registration, int startTick) {}
 
@@ -32,6 +33,7 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
         this.saveDefaultConfig();
         this.maxResultEntries = this.getConfig().getInt("profiler.max-result-entries");
         this.maxTrackedEntries = this.getConfig().getInt("profiler.max-tracked-entries");
+        this.diagnosticsEnabled = this.getConfig().getBoolean("diagnostics.enabled", false);
         if (this.maxResultEntries < 0 || this.maxTrackedEntries < 0) {
             this.getLogger().severe("Profiler entry limits cannot be negative.");
             Bukkit.getPluginManager().disablePlugin(this);
@@ -50,6 +52,8 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
         Bukkit.getMessenger().registerOutgoingPluginChannel(this, ObservableWire.OUT);
         Bukkit.getMessenger().registerIncomingPluginChannel(this, ObservableWire.IN, this::onMessage);
         Bukkit.getPluginManager().registerEvents(this, this);
+        this.diagnostic("Diagnostics enabled. Incoming channel: " + ObservableWire.IN
+            + "; outgoing channel: " + ObservableWire.OUT + ".");
     }
 
     @Override
@@ -62,6 +66,8 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
     }
 
     private void onMessage(String channel, Player player, byte[] payload) {
+        this.diagnostic("Received plugin message on " + channel + " (" + payload.length + " bytes, thread "
+            + Thread.currentThread().getName() + ").");
         if (!Bukkit.isPrimaryThread()) {
             if (payload.length <= 512) {
                 byte[] copy = payload.clone();
@@ -69,18 +75,35 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
             }
             return;
         }
-        if (!player.isOnline()) return;
+        if (!player.isOnline()) {
+            this.diagnostic("Ignored message from an offline player.");
+            return;
+        }
+        this.diagnostic("Player lists outbound channel: "
+            + player.getListeningPluginChannels().contains(ObservableWire.OUT));
 
         UUID owner = player.getUniqueId();
         long now = System.nanoTime();
         Long last = this.lastRequest.get(owner);
-        if (last != null && now - last < 100_000_000L) return;
+        if (last != null && now - last < 100_000_000L) {
+            this.diagnostic("Dropped request by the per-player rate limit.");
+            return;
+        }
         this.lastRequest.put(owner, now);
 
         try {
             var request = ObservableWire.request(payload);
-            if (!player.hasPermission(PERMISSION) || request.availability()) {
-                this.send(player, ObservableWire.availability(player.hasPermission(PERMISSION)));
+            boolean permitted = player.hasPermission(PERMISSION);
+            this.diagnostic("Decoded " + (request.availability() ? "availability" : "profile")
+                + " request; profile permission: " + permitted + ".");
+            if (request.availability()) {
+                this.send(player, ObservableWire.availability(permitted));
+                this.diagnostic("Sent availability response; permitted: " + permitted + ".");
+                return;
+            }
+            if (!permitted) {
+                this.send(player, ObservableWire.availability(false));
+                this.diagnostic("Sent permission-denied availability response.");
                 return;
             }
             if (this.session != null || this.exporting) {
@@ -107,7 +130,7 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
                 throw failure;
             }
         } catch (IOException malformed) {
-            // Invalid plugin messages do not start a profiling session.
+            this.diagnostic("Rejected malformed request (" + payload.length + " bytes): " + malformed.getMessage());
         }
     }
 
@@ -158,6 +181,10 @@ public final class ObservableBridge extends JavaPlugin implements Listener {
 
     private boolean allowed(Player player) {
         return player != null && player.isOnline() && player.hasPermission(PERMISSION);
+    }
+
+    private void diagnostic(String message) {
+        if (this.diagnosticsEnabled) this.getLogger().info("[diagnostics] " + message);
     }
 
     private void send(Player player, List<byte[]> packets) {
