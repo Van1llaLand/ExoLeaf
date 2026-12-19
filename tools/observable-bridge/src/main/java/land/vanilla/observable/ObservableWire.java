@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,12 +24,13 @@ final class ObservableWire {
 
     static Request request(byte[] packet) throws IOException {
         if (packet.length > 512) throw new IOException("Oversized Observable request");
-        Reader envelope = new Reader(packet);
+        Reader envelope = unwrapByteArray(packet);
         int nameLength = envelope.length(100);
         String name = new String(envelope.bytes(nameLength), StandardCharsets.UTF_8);
         if (!name.equals(C2S + "RequestAvailability") && !name.equals(C2S + "InitTPSProfile")) {
             String safeName = name.replaceAll("[^A-Za-z0-9_.$]", "?");
-            throw new IOException("Unknown Observable request type: " + safeName);
+            throw new IOException("Unknown Observable request type (remaining=" + envelope.remaining()
+                + ", packetHex=" + HexFormat.of().formatHex(packet) + "): " + safeName);
         }
         byte[] compressed = envelope.bytes(envelope.length(512));
         if (envelope.remaining() != 0) throw new IOException("Trailing request bytes");
@@ -57,6 +59,15 @@ final class ObservableWire {
         }
         if (seconds == 0) throw new IOException("Missing duration");
         return new Request(false, seconds, sample);
+    }
+
+    private static Reader unwrapByteArray(byte[] packet) throws IOException {
+        Reader outer = new Reader(packet);
+        long length = outer.varint();
+        if (length >= 0 && length == outer.remaining()) {
+            return new Reader(outer.bytes((int) length));
+        }
+        return new Reader(packet);
     }
 
     static List<byte[]> availability(boolean allowed) throws IOException {
