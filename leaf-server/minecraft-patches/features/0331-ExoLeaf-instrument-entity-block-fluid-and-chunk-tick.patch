@@ -1,0 +1,327 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Sat, 19 Dec 2026 11:35:21 +0500
+Subject: [PATCH] ExoLeaf: instrument entity, block, fluid and chunk ticks
+
+
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 10e46dbbce80b7ecb2f88a10bb2344c1c3ee089d..d52550f95a7c80828103cbe40eb04ea56b661bbd 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -1,5 +1,7 @@
+ package net.minecraft.server.level;
+ 
++import ru.moonlightproject.dev.exoleaf.profiler.TickKind;
++import ru.moonlightproject.dev.exoleaf.profiler.TickProfilerHooks;
+ import com.google.common.annotations.VisibleForTesting;
+ import com.mojang.datafixers.DataFixer;
+ import com.mojang.logging.LogUtils;
+@@ -672,12 +674,12 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+                 // Leaf start - optimize mob spawning
+                 Object[] raw = spawningChunks.elements();
+                 for (int i = 0, size = spawningChunks.size(); i < size; i++) {
+-                    this.tickSpawningChunk((LevelChunk) raw[i], spawningCategories, spawnCookie);
++                    this.exo$tickSpawningChunk((LevelChunk) raw[i], spawningCategories, spawnCookie);
+                 }
+                 // Leaf end - optimize mob spawning
+             } else {
+                 for (LevelChunk chunk : spawningChunks) {
+-                    this.tickSpawningChunk(chunk);
++                    this.exo$tickSpawningChunk(chunk, List.of(), null);
+                 }
+             }
+             // Leaf end - Pufferfish - async mob spawning
+@@ -719,6 +721,26 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         profiler.pop();
+     }
+ 
++    private void exo$tickSpawningChunk(final LevelChunk chunk, final List<MobCategory> categories,
++                                      final NaturalSpawner.@Nullable SpawnState state) {
++        var session = TickProfilerHooks.active();
++        if (session == null) {
++            if (state == null) this.tickSpawningChunk(chunk);
++            else this.tickSpawningChunk(chunk, categories, state);
++            return;
++        }
++        org.bukkit.World world = this.level.getWorld();
++        int x = chunk.getPos().getMinBlockX(), y = this.level.getMinY(), z = chunk.getPos().getMinBlockZ();
++        String key = "exoleaf:chunk_spawn";
++        long started = session.begin(TickKind.CHUNK, world, x, y, z, key, -1, null);
++        try {
++            if (state == null) this.tickSpawningChunk(chunk);
++            else this.tickSpawningChunk(chunk, categories, state);
++        } finally {
++            session.end(TickKind.CHUNK, world, x, y, z, key, -1, null, started);
++        }
++    }
++
+     private void tickSpawningChunk(final LevelChunk chunk) { // Leaf - Pufferfish - async mob spawning
+         chunk.incrementInhabitedTime();
+         if (true) { // Paper - rewrite chunk system
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 9a89b0d238d8deb731a721d58e4391e63b688f0e..96de82bb5ae6b7a84c5855467ee7b4257d45f80b 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -1,5 +1,9 @@
+ package net.minecraft.server.level;
+ 
++import ru.moonlightproject.dev.exoleaf.profiler.TickKind;
++import ru.moonlightproject.dev.exoleaf.profiler.TickProfilerHooks;
++import net.minecraft.core.registries.BuiltInRegistries;
++import net.minecraft.util.RandomSource;
+ import com.google.common.annotations.VisibleForTesting;
+ import com.google.common.collect.Lists;
+ import com.mojang.datafixers.DataFixer;
+@@ -1252,13 +1256,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 // Leaf start - Reduce optimiseRandomTick new BlockPos instance create
+                 final BlockPos pos = POS_CACHE.set((location & 15) | offsetX, ((location >>> (4 + 4)) & 15) | offsetY, ((location >>> 4) & 15) | offsetZ);
+                 final BlockPos finalPos = org.dreeam.leaf.config.modules.opt.MutableBlockPos.enabled ? pos : pos.immutable();
+-                state.randomTick(this, finalPos, simpleRandom); // Leaf - Micro optimizations for random tick - no redundant cast
++                this.exo$randomBlockTick(state, finalPos, simpleRandom); // Leaf - Micro optimizations for random tick - no redundant cast
+                 // Leaf end - Reduce optimiseRandomTick new BlockPos instance create
+ 
+                 if (doubleTickFluids) {
+                     final FluidState fluidState = state.getFluidState();
+                     if (fluidState.isRandomlyTicking()) {
+-                        fluidState.randomTick((ServerLevel)(Object)this, finalPos, simpleRandom); // Leaf - Reduce optimiseRandomTick new BlockPos instance create
++                        this.exo$randomFluidTick(fluidState, finalPos, simpleRandom); // Leaf - Reduce optimiseRandomTick new BlockPos instance create
+                     }
+                 }
+             }
+@@ -1274,7 +1278,59 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public final org.dreeam.leaf.world.EntityCollisionCache entityCollisionCache = new org.dreeam.leaf.world.EntityCollisionCache(); // Leaf - cache collision list
+     public final org.dreeam.leaf.util.FastBitRadixSort fastBitRadixSort = new org.dreeam.leaf.util.FastBitRadixSort(); // Leaf - fast bit radix sort
+     public final org.dreeam.leaf.world.EntityActivation entityActivation = new org.dreeam.leaf.world.EntityActivation(); // Leaf - optimize entity activation
++    public void exo$randomBlockTick(final BlockState state, final BlockPos pos, final RandomSource random) {
++        var session = TickProfilerHooks.active();
++        if (session == null) {
++            state.randomTick(this, pos, random);
++        } else {
++            org.bukkit.World world = this.getWorld();
++            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
++            String key = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
++            long started = session.begin(TickKind.RANDOM_BLOCK, world, x, y, z, key, -1, null);
++            try {
++                state.randomTick(this, pos, random);
++            } finally {
++                session.end(TickKind.RANDOM_BLOCK, world, x, y, z, key, -1, null, started);
++            }
++        }
++    }
++
++    public void exo$randomFluidTick(final FluidState state, final BlockPos pos, final RandomSource random) {
++        var session = TickProfilerHooks.active();
++        if (session == null) {
++            state.randomTick(this, pos, random);
++        } else {
++            org.bukkit.World world = this.getWorld();
++            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
++            String key = BuiltInRegistries.FLUID.getKey(state.getType()).toString();
++            long started = session.begin(TickKind.RANDOM_BLOCK, world, x, y, z, key, -1, null);
++            try {
++                state.randomTick(this, pos, random);
++            } finally {
++                session.end(TickKind.RANDOM_BLOCK, world, x, y, z, key, -1, null, started);
++            }
++        }
++    }
++
+     public void tickChunk(final LevelChunk chunk, final int tickSpeed) {
++        var session = TickProfilerHooks.active();
++        if (session == null) {
++            this.exo$runChunkTick(chunk, tickSpeed);
++            return;
++        }
++
++        org.bukkit.World world = this.getWorld();
++        int x = chunk.getPos().getMinBlockX(), y = this.getMinY(), z = chunk.getPos().getMinBlockZ();
++        String key = "exoleaf:chunk_blocks";
++        long started = session.begin(TickKind.CHUNK, world, x, y, z, key, -1, null);
++        try {
++            this.exo$runChunkTick(chunk, tickSpeed);
++        } finally {
++            session.end(TickKind.CHUNK, world, x, y, z, key, -1, null, started);
++        }
++    }
++
++    private void exo$runChunkTick(final LevelChunk chunk, final int tickSpeed) {
+         if (this.exoLobby && org.dreeam.leaf.config.modules.lobby.LobbyMode.disableRandomTicks) return; // ExoLeaf - lobby mode
+         final net.minecraft.world.level.levelgen.BitRandomSource simpleRandom = this.simpleRandom; // Paper - optimise random ticking // Leaf - Faster random generator - upcasting
+         ChunkPos chunkPos = chunk.getPos();
+@@ -1673,7 +1729,20 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         BlockState blockState = this.getBlockState(pos);
+         FluidState fluidState = blockState.getFluidState();
+         if (fluidState.is(type)) {
+-            fluidState.tick(this, pos, blockState);
++            var session = TickProfilerHooks.active();
++            if (session == null) {
++                fluidState.tick(this, pos, blockState);
++            } else {
++                org.bukkit.World world = this.getWorld();
++                BlockPos position = pos;
++                String key = BuiltInRegistries.FLUID.getKey(type).toString();
++                long started = session.begin(TickKind.SCHEDULED_FLUID, world, position.getX(), position.getY(), position.getZ(), key, -1, null);
++                try {
++                    fluidState.tick(this, pos, blockState);
++                } finally {
++                    session.end(TickKind.SCHEDULED_FLUID, world, position.getX(), position.getY(), position.getZ(), key, -1, null, started);
++                }
++            }
+         }
+         // Paper start - rewrite chunk system
+         // Leaf start - SparklyPaper - parallel world ticking (only run mid-tick at the end of each tick / fixes concurrency bugs related to executeMidTickTasks)
+@@ -1689,7 +1758,20 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     private void tickBlock(final BlockPos pos, final Block type) {
+         BlockState state = this.getBlockState(pos);
+         if (state.is(type)) {
+-            state.tick(this, pos, this.random);
++            var session = TickProfilerHooks.active();
++            if (session == null) {
++                state.tick(this, pos, this.random);
++            } else {
++                org.bukkit.World world = this.getWorld();
++                BlockPos position = pos;
++                String key = BuiltInRegistries.BLOCK.getKey(type).toString();
++                long started = session.begin(TickKind.SCHEDULED_BLOCK, world, position.getX(), position.getY(), position.getZ(), key, -1, null);
++                try {
++                    state.tick(this, pos, this.random);
++                } finally {
++                    session.end(TickKind.SCHEDULED_BLOCK, world, position.getX(), position.getY(), position.getZ(), key, -1, null, started);
++                }
++            }
+         }
+         // Paper start - rewrite chunk system
+         // Leaf start - SparklyPaper - parallel world ticking (only run mid-tick at the end of each tick / fixes concurrency bugs related to executeMidTickTasks)
+@@ -1707,17 +1789,38 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push(entity.typeHolder()::getRegisteredName);
+         profiler.incrementCounter("tickNonPassenger");
++        final boolean isActive = this.exo$tickEntity(entity);
++        profiler.pop();
++
++        for (Entity passenger : entity.getPassengers()) {
++            this.tickPassenger(entity, passenger, isActive); // Paper - EAR 2
++        }
++    }
++
++    private boolean exo$tickEntity(final Entity entity) {
++        var session = TickProfilerHooks.active();
++        if (session == null) return this.exo$runEntityTick(entity);
++        org.bukkit.World world = this.getWorld();
++        BlockPos position = entity.blockPosition();
++        String key = entity.typeHolder().getRegisteredName();
++        int id = entity.getId();
++        java.util.UUID uuid = entity.getUUID();
++        long started = session.begin(TickKind.ENTITY, world, position.getX(), position.getY(), position.getZ(), key, id, uuid);
++        try {
++            return this.exo$runEntityTick(entity);
++        } finally {
++            session.end(TickKind.ENTITY, world, position.getX(), position.getY(), position.getZ(), key, id, uuid, started);
++        }
++    }
++
++    private boolean exo$runEntityTick(final Entity entity) {
+         entity.commonTick();
+         final boolean isActive = io.papermc.paper.entity.activation.ActivationRange.checkIfActive(entity); // Paper - EAR 2
+         if (isActive) { // Paper - EAR 2
+         entity.tick();
+         entity.postTick(); // CraftBukkit
+         } else {entity.inactiveTick();} // Paper - EAR 2
+-        profiler.pop();
+-
+-        for (Entity passenger : entity.getPassengers()) {
+-            this.tickPassenger(entity, passenger, isActive); // Paper - EAR 2
+-        }
++        return isActive;
+     }
+ 
+     private void tickPassenger(final Entity vehicle, final Entity entity, final boolean isActive) { // Paper - EAR 2
+@@ -1727,18 +1830,20 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             ProfilerFiller profiler = Profiler.get();
+             profiler.push(entity.typeHolder()::getRegisteredName);
+             profiler.incrementCounter("tickPassenger");
+-            entity.commonTick();
+-            // Paper start - EAR 2
+-            if (isActive) {
+-            entity.rideTick();
+-            entity.postTick(); // CraftBukkit
++            var session = TickProfilerHooks.active();
++            if (session == null) {
++                this.exo$runPassengerTick(vehicle, entity, isActive);
+             } else {
+-                entity.setDeltaMovement(Vec3.ZERO);
+-                entity.inactiveTick();
+-                // copied from inside of if (isPassenger()) of passengerTick, but that ifPassenger is unnecessary
+-                vehicle.positionRider(entity);
++                org.bukkit.World world = this.getWorld();
++                BlockPos position = entity.blockPosition();
++                String key = entity.typeHolder().getRegisteredName();
++                long started = session.begin(TickKind.ENTITY, world, position.getX(), position.getY(), position.getZ(), key, entity.getId(), entity.getUUID());
++                try {
++                    this.exo$runPassengerTick(vehicle, entity, isActive);
++                } finally {
++                    session.end(TickKind.ENTITY, world, position.getX(), position.getY(), position.getZ(), key, entity.getId(), entity.getUUID(), started);
++                }
+             }
+-            // Paper end - EAR 2
+             profiler.pop();
+ 
+             for (Entity passenger : entity.getPassengers()) {
+@@ -1747,6 +1852,22 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         }
+     }
+ 
++    private void exo$runPassengerTick(final Entity vehicle, final Entity entity, final boolean isActive) {
++        entity.commonTick();
++        // Paper start - EAR 2
++        if (isActive) {
++        entity.rideTick();
++        entity.postTick(); // CraftBukkit
++        } else {
++            entity.setDeltaMovement(Vec3.ZERO);
++            entity.inactiveTick();
++            // copied from inside of if (isPassenger()) of passengerTick, but that ifPassenger is unnecessary
++            vehicle.positionRider(entity);
++        }
++        // Paper end - EAR 2
++    }
++
++
+     public void updateNeighboursOnBlockSet(final BlockPos pos, final BlockState oldState) {
+         BlockState blockState = this.getBlockState(pos);
+         Block newBlock = blockState.getBlock();
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 5ac553303357a6285e89f8b046549df5a863d3a1..dc281986687d99749d99b9d3fbf17e78497fdcc2 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -1,5 +1,8 @@
+ package net.minecraft.world.level.chunk;
+ 
++import net.minecraft.core.registries.BuiltInRegistries;
++import ru.moonlightproject.dev.exoleaf.profiler.TickKind;
++import ru.moonlightproject.dev.exoleaf.profiler.TickProfilerHooks;
+ import com.google.common.collect.ImmutableList;
+ import com.google.common.collect.Maps;
+ import com.mojang.logging.LogUtils;
+@@ -1040,7 +1043,20 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+                         profiler.push(this::getType);
+                         BlockState blockState = LevelChunk.this.getBlockState(pos);
+                         if (this.blockEntity.getType().isValid(blockState)) {
+-                            this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), blockState, this.blockEntity);
++                            var session = TickProfilerHooks.active();
++                            if (session == null) {
++                                this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), blockState, this.blockEntity);
++                            } else {
++                                org.bukkit.World world = LevelChunk.this.level.getWorld();
++                                BlockPos position = this.blockEntity.getBlockPos();
++                                String key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(this.blockEntity.getType()).toString();
++                                long started = session.begin(TickKind.BLOCK_ENTITY, world, position.getX(), position.getY(), position.getZ(), key, -1, null);
++                                try {
++                                    this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), blockState, this.blockEntity);
++                                } finally {
++                                    session.end(TickKind.BLOCK_ENTITY, world, position.getX(), position.getY(), position.getZ(), key, -1, null, started);
++                                }
++                            }
+                             this.loggedInvalidBlockState = false;
+                             // Paper start - Remove the Block Entity if it's invalid
+                         } else {

@@ -245,11 +245,11 @@ public final class RandomTickSystem {
         short location = list.getRaw(boundedNextInt(random, size));
         BlockState state = section.getStates().get(location);
         pos.set((location & 15) | (chunk.locX << 4), (location >>> 8) | (minSection + (sectionIdx << 4)), ((location >>> 4) & 15) | (chunk.locZ << 4));
-        state.randomTick(world, pos, random);
+        world.exo$randomBlockTick(state, pos, random);
         if (doubleTickFluids) {
             final FluidState fluidState = state.getFluidState();
             if (fluidState.isRandomlyTicking()) {
-                fluidState.randomTick(world, pos, random);
+                world.exo$randomFluidTick(fluidState, pos, random);
             }
         }
     }
@@ -262,11 +262,11 @@ public final class RandomTickSystem {
         short location = list.getRaw(boundedNextInt(random, size));
         BlockState state = section.getStates().get(location);
         BlockPos pos = new BlockPos((location & 15) | (chunk.locX << 4), (location >>> 8) | (minSection + (sectionIdx << 4)), ((location >>> 4) & 15) | (chunk.locZ << 4));
-        state.randomTick(world, pos, random);
+        world.exo$randomBlockTick(state, pos, random);
         if (doubleTickFluids) {
             final FluidState fluidState = state.getFluidState();
             if (fluidState.isRandomlyTicking()) {
-                fluidState.randomTick(world, pos, random);
+                world.exo$randomFluidTick(fluidState, pos, random);
             }
         }
     }
