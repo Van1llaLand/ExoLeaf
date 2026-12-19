@@ -149,7 +149,10 @@ final class ObservableWire {
             } else packet.write(part == count - 1 ? 2 : 1);
             int start = part * PART_BYTES;
             packet.write(payload, start, Math.min(PART_BYTES, payload.length - start));
-            packets.add(packet.toByteArray());
+            Writer transport = new Writer();
+            // Bukkit's sendPluginMessage bypasses Architectury's BYTE_ARRAY codec.
+            transport.fieldBytes(packet.toByteArray());
+            packets.add(transport.bytes.toByteArray());
         }
         return packets;
     }

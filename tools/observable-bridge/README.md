@@ -4,8 +4,13 @@
 `observable:channel-c2s` и получает данные через `observable:channel-s2c`.
 На сервере нужен ExoLeaf с API `TickProfilers` и JAR этого адаптера. На клиенте
 нужен Observable с Architectury. Формат проверен по байткоду Observable 5.4.4 и
-7.4.4. C2S использует codec Observable без Architectury split-transformer;
-S2C использует Architectury framing. Для подключения клиента 1.21.1 или 1.21.4
+7.4.4. Legacy-канал Architectury оборачивает содержимое custom payload как
+`BYTE_ARRAY`: VarInt длины, затем байты. При приёме Bukkit уже получает эти
+данные, поэтому адаптер снимает эту обёртку. При отправке
+`sendPluginMessage()` передаёт bytes напрямую, поэтому адаптер сам добавляет
+её к каждому S2C-пакету. Внутри обёртки C2S использует codec Observable без
+Architectury split-transformer; S2C дополнительно использует Architectury
+framing. Для подключения клиента 1.21.1 или 1.21.4
 к серверу 26.3 понадобится совместимый слой протокола. Подключение через
 ViaVersion/ViaBackwards на живом сервере нужно проверить отдельно.
 
@@ -55,9 +60,10 @@ profiler:
 Байт-код собирается для Java 21 и совместим с Java 21–27. Для работы сервера
 также требуется Java, поддерживаемая используемой сборкой ExoLeaf.
 
-Запустите `bash test.sh`, чтобы проверить сетевой формат на эмуляции кодека
-Observable 5.4.4, включая 67-байтовый запрос доступности и Architectury framing
-ответа.
+Запустите `bash test.sh`, чтобы проверить двусторонний обмен на эмуляции
+Observable 5.4.4: 67-байтовый запрос доступности, ответы с транспортной
+обёрткой, полное потребление пакетов и сборку большого разбитого
+Architectury-отчёта.
 
 ## Java API ExoLeaf
 

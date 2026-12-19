@@ -4,8 +4,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Random;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -37,12 +40,35 @@ public final class ObservableWireTest {
         check(!profile.availability() && profile.seconds() == 30 && profile.sample(),
             "profile request was not decoded");
 
-        ObservableClientEmulator.Payload reply =
-            ObservableClientEmulator.decodeSingleServerPacket(ObservableWire.availability(true).getFirst());
+        List<byte[]> availabilityReply = ObservableWire.availability(true);
+        ObservableClientEmulator.Payload reply = ObservableClientEmulator.decodeServerPackets(availabilityReply);
         check(reply.type().equals("observable.net.S2CPacket$Availability"),
             "availability response type differs from Observable");
         check(Arrays.equals(reply.data(), new byte[] { 0 }),
             "availability enum ordinal differs from Observable");
+
+        List<ObservableWire.Row> rows = new ArrayList<>();
+        Random random = new Random(0x4f42534552564142L);
+        for (int i = 0; i < 1_000; i++) {
+            byte[] worldId = new byte[16];
+            byte[] typeId = new byte[16];
+            random.nextBytes(worldId);
+            random.nextBytes(typeId);
+            rows.add(new ObservableWire.Row(
+                "world_" + HexFormat.of().formatHex(worldId),
+                i, i % 256, -i, i,
+                "entity_" + HexFormat.of().formatHex(typeId),
+                1_000L + i, 1
+            ));
+        }
+        List<byte[]> resultPackets = ObservableWire.result(rows, 20);
+        check(resultPackets.size() > 1, "large profile result must use Architectury split framing");
+        ObservableClientEmulator.Payload result =
+            ObservableClientEmulator.decodeServerPackets(resultPackets);
+        check(result.type().equals("observable.net.S2CPacket$ProfilingResult"),
+            "profile result type differs from Observable");
+        check(result.data().length > 30_000 && (result.data()[0] & 255) == 10,
+            "profile result protobuf was not reconstructed");
 
         System.out.println("Observable wire compatibility tests passed.");
     }
@@ -72,12 +98,34 @@ public final class ObservableWireTest {
             return framed.toByteArray();
         }
 
-        private static Payload decodeSingleServerPacket(byte[] packet) throws IOException {
-            if (packet.length < 2 || packet[0] != 3) {
-                throw new IOException("Expected Architectury ONLY frame");
+        private static Payload decodeServerPackets(List<byte[]> packets) throws IOException {
+            ByteArrayOutputStream envelopeBytes = new ByteArrayOutputStream();
+            int expectedParts = -1;
+            for (int i = 0; i < packets.size(); i++) {
+                Reader transport = new Reader(packets.get(i));
+                byte[] architecturyPacket = transport.readByteArray();
+                if (transport.remaining() != 0) throw new IOException("Trailing transport bytes");
+
+                Reader frame = new Reader(architecturyPacket);
+                int marker = frame.readUnsignedByte();
+                if (packets.size() == 1 && marker == 3) {
+                    envelopeBytes.writeBytes(frame.readBytes(frame.remaining()));
+                } else if (i == 0 && marker == 0) {
+                    expectedParts = frame.readInt();
+                    if (expectedParts != packets.size() || expectedParts < 2) {
+                        throw new IOException("Invalid Architectury split count");
+                    }
+                    envelopeBytes.writeBytes(frame.readBytes(frame.remaining()));
+                } else {
+                    int expectedMarker = i == packets.size() - 1 ? 2 : 1;
+                    if (expectedParts != packets.size() || marker != expectedMarker) {
+                        throw new IOException("Invalid Architectury split sequence");
+                    }
+                    envelopeBytes.writeBytes(frame.readBytes(frame.remaining()));
+                }
             }
 
-            Reader reader = new Reader(Arrays.copyOfRange(packet, 1, packet.length));
+            Reader reader = new Reader(envelopeBytes.toByteArray());
             String type = reader.readUtf();
             byte[] compressed = reader.readByteArray();
             if (reader.remaining() != 0) throw new IOException("Trailing server payload bytes");
@@ -115,6 +163,11 @@ public final class ObservableWireTest {
                 return this.data.length - this.offset;
             }
 
+            private int readUnsignedByte() throws IOException {
+                if (this.remaining() == 0) throw new IOException("Truncated packet");
+                return this.data[this.offset++] & 255;
+            }
+
             private int readLength() throws IOException {
                 int value = 0;
                 for (int shift = 0; shift < 35; shift += 7) {
@@ -126,12 +179,23 @@ public final class ObservableWireTest {
                 throw new IOException("Invalid VarInt");
             }
 
-            private byte[] readByteArray() throws IOException {
-                int length = this.readLength();
-                if (length < 0 || length > this.remaining()) throw new IOException("Invalid byte-array length");
+            private int readInt() throws IOException {
+                if (this.remaining() < 4) throw new IOException("Truncated packet");
+                int value = 0;
+                for (int i = 0; i < 4; i++) value = (value << 8) | (this.data[this.offset++] & 255);
+                return value;
+            }
+
+            private byte[] readBytes(int length) throws IOException {
+                if (length < 0 || length > this.remaining()) throw new IOException("Invalid payload length");
                 byte[] result = Arrays.copyOfRange(this.data, this.offset, this.offset + length);
                 this.offset += length;
                 return result;
+            }
+
+            private byte[] readByteArray() throws IOException {
+                int length = this.readLength();
+                return this.readBytes(length);
             }
 
             private String readUtf() throws IOException {

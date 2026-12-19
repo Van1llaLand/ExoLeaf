@@ -49,14 +49,31 @@ unhelpful, or stale. Do not update or rebuild the index unless asked.
 
 ## Validation policy
 
-The owner performs compilation, testing, benchmarking, and runtime validation.
+Run the smallest relevant automated tests and build for every code change.
+Compilation and test execution are part of completing the task, not optional
+owner follow-up. For server or plugin changes, perform runtime validation when
+the configured TEST environment is available; inspect its logs and verify the
+expected behavior before reporting success. If a check cannot be run, state the
+specific blocker and do not claim the task is complete.
 
-Do not run Gradle builds, compilation, tests, JMH benchmarks, server startup,
-modifying formatters, or scripts that rewrite repository content. Patch system
-tasks are the exception.
+Do not run unrelated full-suite builds or benchmarks when targeted checks are
+sufficient. Repository-formatting tools and scripts that rewrite source files
+still require explicit task scope.
+
+## TEST and production permissions
+
+The configured ExoLeaf TEST server is explicitly authorized for this project.
+Build and deploy changes, replace test plugins or server artifacts, start or
+restart TEST, and inspect its logs without asking for additional approval.
+Do not create manual backups for TEST; its managed versioned backups are the
+recovery mechanism. Do not delete or alter those managed backups.
+
+TEST authorization does not extend to production. Any production deployment,
+restart, or data/configuration change requires separate, explicit user
+approval for that production action.
 
 Do not claim that a change compiles, passes tests, improves performance, or
-works at runtime without user-provided verification results.
+works at runtime without verification results from the relevant checks.
 
 ## Java conventions
 
