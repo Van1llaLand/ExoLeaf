@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 1VicTim1 <122aaa121@gmail.com>
+Date: Sat, 19 Dec 2026 11:35:21 +0500
+Subject: [PATCH] ExoLeaf API: define direct tick profiling callbacks and
+ registration
+
+
+diff --git a/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickKind.java b/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickKind.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cf38fec44fe647f587385c56f9670debcd06e52
+--- /dev/null
++++ b/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickKind.java
+@@ -0,0 +1,6 @@
++package ru.moonlightproject.dev.exoleaf.profiler;
++
++/** The operation timed by an ExoLeaf tick callback. */
++public enum TickKind {
++    ENTITY, BLOCK_ENTITY, SCHEDULED_BLOCK, SCHEDULED_FLUID, RANDOM_BLOCK, CHUNK
++}
+diff --git a/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickProfiler.java b/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickProfiler.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..029999c886188f6e666f5ec3f76e5e9f4c398544
+--- /dev/null
++++ b/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickProfiler.java
+@@ -0,0 +1,23 @@
++package ru.moonlightproject.dev.exoleaf.profiler;
++
++import java.util.UUID;
++import org.bukkit.World;
++import org.jetbrains.annotations.Nullable;
++
++/**
++ * Direct callbacks on the tick thread executing the operation. In parallel-world mode callbacks
++ * may arrive concurrently. Keep callbacks bounded and non-blocking, and do not mutate worlds in them.
++ * Nested operations produce inclusive timings. For chunks, x and z are the minimum block
++ * coordinates, and y is the world minimum. Random fluid ticks use RANDOM_BLOCK with a fluid key.
++ * For non-entities the runtime entity ID is -1 and the UUID is null.
++ */
++@FunctionalInterface
++public interface TickProfiler {
++    default void onTickStart(TickKind kind, World world, int x, int y, int z, String typeKey,
++                             int entityId, @Nullable UUID entityUuid) {
++    }
++
++    /** Called even when the timed tick throws, as long as the session remains active. Elapsed time excludes the start callback. */
++    void onTickEnd(TickKind kind, World world, int x, int y, int z, String typeKey,
++                   int entityId, @Nullable UUID entityUuid, long elapsedNanos);
++}
+diff --git a/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickProfilers.java b/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickProfilers.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..25fd68a7348202da3f4c577e16be69d26dc9299e
+--- /dev/null
++++ b/src/main/java/ru/moonlightproject/dev/exoleaf/profiler/TickProfilers.java
+@@ -0,0 +1,30 @@
++package ru.moonlightproject.dev.exoleaf.profiler;
++
++import java.util.Optional;
++import org.bukkit.Bukkit;
++import org.bukkit.plugin.Plugin;
++
++/** ExoLeaf's tick profiler service. The server supports one active profiling session at a time. */
++public interface TickProfilers {
++    static Optional<TickProfilers> find() {
++        return Bukkit.getServer() instanceof Provider provider
++            ? Optional.of(provider.tickProfilers()) : Optional.empty();
++    }
++
++    /**
++     * Starts a session for an enabled plugin on the main server thread. Close its handle when profiling ends.
++     * @throws IllegalStateException if another session is active or the owner is disabled
++     */
++    Registration register(Plugin owner, TickProfiler profiler);
++
++    /** Implemented by server platforms that provide a tick profiler. */
++    interface Provider {
++        TickProfilers tickProfilers();
++    }
++
++    /** Closing is idempotent. A tick already in flight may finish after close. */
++    interface Registration extends AutoCloseable {
++        @Override
++        void close();
++    }
++}

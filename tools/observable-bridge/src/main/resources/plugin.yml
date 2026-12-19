@@ -1,0 +1,9 @@
+name: ObservableBridge
+version: 0.1.0
+main: land.vanilla.observable.ObservableBridge
+api-version: '1.21'
+description: Serves Observable client profiles using the ExoLeaf tick profiler API.
+permissions:
+  observablebridge.profile:
+    description: Start profiles and receive entity and block locations.
+    default: op
